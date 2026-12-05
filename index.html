@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try the automations: live n8n workflow demos</title>
+<meta name="description" content="Interactive demos of three n8n business automations: weekly sales report, AI lead triage, and invoice payment reminders.">
+<style>
+:root{--a:#ea4b71;--ink:#1f2328;--mute:#656d76;--bg:#f6f8fa;--line:#d0d7de;--ok:#1a7f37;--hot:#cf222e;--warm:#bc4c00;--cold:#0969da;--spam:#6e7781}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);line-height:1.5;background:#fff}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px}
+header{background:linear-gradient(135deg,#1f2328,#3a2a35);color:#fff;padding:44px 0 36px}
+header h1{margin:0 0 8px;font-size:clamp(26px,4vw,38px)}header p{margin:0;color:#d6d9de;max-width:760px}
+.note{background:#fff8c5;border:1px solid #d4a72c55;border-radius:8px;padding:10px 14px;font-size:14px;margin:18px 0 0;color:#4d3d00}
+nav.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 8px}
+nav.tabs button{border:1px solid var(--line);background:#fff;padding:10px 16px;border-radius:999px;font-weight:600;cursor:pointer;font-size:15px}
+nav.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+section.demo{display:none;padding:8px 0 48px}section.demo.on{display:block}
+h2{margin:18px 0 6px}.sub{color:var(--mute);margin:0 0 16px}
+.flow{width:100%;max-height:250px;object-fit:cover;object-position:50% 55%;border-radius:10px;border:1px solid var(--line);margin:8px 0 18px;background:#1f1f1f}
+button,input,select,textarea{font-family:inherit}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px;background:#fff}
+.card h3{margin:0 0 10px;font-size:16px}
+textarea,input[type=text],input[type=email],input[type=date],input[type=number]{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px}
+textarea.code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;min-height:260px}
+label{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}
+.btn{background:var(--a);color:#fff;border:0;padding:10px 18px;border-radius:8px;font-weight:700;cursor:pointer;font-size:15px;margin:12px 8px 0 0}
+.btn.sec{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.log{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:var(--bg);border-radius:8px;padding:10px 12px;margin:0;white-space:pre-wrap;min-height:60px}
+iframe.mail{width:100%;height:460px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.mailhead{font-size:13px;color:var(--mute);margin:10px 0 4px}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-weight:700;font-size:13px;text-transform:uppercase}
+.b-hot{background:var(--hot)}.b-warm{background:var(--warm)}.b-cold{background:var(--cold)}.b-spam{background:var(--spam)}
+table.t{border-collapse:collapse;width:100%;font-size:14px}table.t th,table.t td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:middle}
+table.t input{padding:4px 6px}table.t td.num{white-space:nowrap}
+.presets{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.presets button{font-size:12.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;margin-top:10px}
+footer{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--mute);font-size:14px}
+a{color:#0969da}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Try the automations yourself</h1>
+  <p>Three business workflows built in <b>n8n</b>. Edit the data, press Run, and see exactly what the automation does. Each demo runs the <b>same code</b> as the real n8n workflow, right here in your browser.</p>
+  <div class="note"><b>Sample projects with fictional data.</b> Nothing you type leaves your browser and no real emails are sent: you see a preview instead. In demo 2, the AI step is simulated with fixed rules so the page is free and instant; the real workflow calls an LLM (e.g. OpenAI) at that step.</div>
+</div></header>
+
+<main class="wrap">
+<nav class="tabs" role="tablist">
+  <button class="on" data-tab="crm">1 · Weekly sales report</button>
+  <button data-tab="lead">2 · AI lead triage</button>
+  <button data-tab="inv">3 · Invoice reminders</button>
+</nav>
+
+<!-- DEMO 1 -->
+<section class="demo on" id="crm">
+  <h2>CRM export → weekly sales report email</h2>
+  <p class="sub">Every Monday at 8:00 the workflow reads your CRM export, cleans it and emails sales leaders a report. The sample data is deliberately messy: a duplicate deal, "2,750" written with a comma, "closed won" in lowercase, a missing amount, extra spaces. <b>Try breaking it:</b> change amounts, stages or dates.</p>
+  <img class="flow" src="img/workflow-1-crm-report.jpg" alt="n8n workflow: schedule, read CRM export, parse CSV, clean data and build report, email sales heads">
+  <div class="grid">
+    <div class="card"><h3>Input: CRM export (CSV)</h3>
+      <textarea class="code" id="crmCsv" spellcheck="false"></textarea>
+      <button class="btn" id="crmRun">▶ Run workflow</button><button class="btn sec" id="crmReset">Reset data</button>
+      <label>Run log</label><pre class="log" id="crmLog">Press Run.</pre>
+    </div>
+    <div class="card"><h3>Output: email sent to sales-heads@…</h3>
+      <div class="mailhead" id="crmSubj">(no email yet)</div>
+      <iframe class="mail" id="crmMail" sandbox title="Report email preview"></iframe>
+    </div>
+  </div>
+</section>
+
+<!-- DEMO 2 -->
+<section class="demo" id="lead">
+  <h2>Website lead form → AI triage → database → hot-lead alert</h2>
+  <p class="sub">A visitor fills in your contact form. The workflow validates it, filters bots, has AI sort it as <span class="badge b-hot">hot</span> <span class="badge b-warm">warm</span> <span class="badge b-cold">cold</span> <span class="badge b-spam">spam</span>, drafts a reply, logs it, and alerts sales <b>only</b> for hot leads. <b>Try it:</b> use a preset or write your own.</p>
+  <img class="flow" src="img/workflow-2-lead-triage.jpg" alt="n8n workflow: webhook, validate, is valid, classify with AI, check AI result, log to database, reply, is hot, alert sales">
+  <div class="grid">
+    <div class="card"><h3>Your website's contact form</h3>
+      <div class="presets">
+        <button data-p="hot">Ready buyer</button><button data-p="warm">Interested</button><button data-p="cold">Just browsing</button><button data-p="spam">Spam pitch</button><button data-p="bad">Invalid form</button>
+      </div>
+      <label for="lName">Name</label><input type="text" id="lName">
+      <label for="lEmail">Email</label><input type="email" id="lEmail">
+      <label for="lCompany">Company (optional)</label><input type="text" id="lCompany">
+      <label for="lMsg">Message</label><textarea id="lMsg" rows="4"></textarea>
+      <div class="check"><input type="checkbox" id="lBot"><label for="lBot" style="margin:0;font-weight:400">Simulate a spam bot (fills the hidden "website" field)</label></div>
+      <button class="btn" id="leadRun">▶ Submit form</button>
+      <label>Run log</label><pre class="log" id="leadLog">Submit the form.</pre>
+    </div>
+    <div class="card"><h3>What happened</h3>
+      <div id="leadResult" class="sub">No submission yet.</div>
+      <h3 style="margin-top:14px">Leads database</h3>
+      <table class="t" id="leadTable"><thead><tr><th>#</th><th>Name</th><th>Category</th><th>Reason</th></tr></thead><tbody></tbody></table>
+      <div class="mailhead" id="leadSubj"></div>
+      <iframe class="mail" id="leadMail" sandbox title="Hot lead alert preview" style="height:300px;display:none"></iframe>
+    </div>
+  </div>
+</section>
+
+<!-- DEMO 3 -->
+<section class="demo" id="inv">
+  <h2>Unpaid invoices → automatic payment reminders</h2>
+  <p class="sub">Every morning the workflow checks unpaid invoices and sends one polite reminder at each stage: <b>3 days before due</b>, <b>on the due date</b>, and <b>7+ days overdue</b>. It records each reminder, so nobody is emailed twice, and paid invoices are never contacted. <b>Try it:</b> run today's check, run it again (nothing is sent twice), jump ahead a few days, or mark something paid.</p>
+  <img class="flow" src="img/workflow-3-invoice-reminders.jpg" alt="n8n workflow: daily schedule, find invoices needing a reminder, write reminder, send reminder, record reminder sent">
+  <div class="card">
+    <h3>Invoices (editable) · today is <span id="invToday"></span></h3>
+    <table class="t" id="invTable"><thead><tr><th>Invoice</th><th>Client</th><th>Amount</th><th>Due date</th><th>Paid</th><th>Last reminder sent</th></tr></thead><tbody></tbody></table>
+    <button class="btn" id="invRun">▶ Run today's check</button>
+    <button class="btn sec" id="invNext">⏭ Next day</button>
+    <button class="btn sec" id="invReset">Reset</button>
+  </div>
+  <div class="grid" style="margin-top:20px">
+    <div class="card"><h3>Run log</h3><pre class="log" id="invLog">Press Run.</pre></div>
+    <div class="card"><h3>Emails sent in the last run</h3><div id="invMails" class="sub">None yet.</div></div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">
+  Built with n8n. Each workflow is fully tested (unit and end-to-end) on a self-hosted n8n instance before delivery.
+  Want something like this for your business? Send me the task, the tools you use, and an example of your data, and I'll reply with a fixed quote.
+  <br>Download the workflow files: <a href="workflows/demoCrmReport001.json">sales report</a> · <a href="workflows/demoLeadTriage01.json">lead triage</a> · <a href="workflows/demoInvoiceRem01.json">invoice reminders</a> (importable into n8n).
+</div></footer>
+
+<script src="app.js"></script>
+</body>
+</html>

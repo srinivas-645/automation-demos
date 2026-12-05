@@ -1,0 +1,188 @@
+{
+  "id": "demoInvoiceRem01",
+  "name": "Demo 3: Unpaid invoices to automatic payment reminders",
+  "active": false,
+  "nodes": [
+    {
+      "id": "cb7657b9-e848-5aef-b172-9fd5f0beca29",
+      "name": "Every day 9:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "16a68dbe-2e34-5415-8568-cc6abda6c8b8",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "627396e3-5eb8-5375-a266-cdbf8cf1feb3",
+      "name": "Find invoices needing a reminder",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH s AS (\n  SELECT *, CASE WHEN due_date <= CURRENT_DATE - 7 THEN 3\n                 WHEN due_date <= CURRENT_DATE THEN 2\n                 WHEN due_date <= CURRENT_DATE + 3 THEN 1 ELSE 0 END AS rnk\n  FROM invoices WHERE NOT paid)\nSELECT invoice_no, client_name, client_email, amount::text AS amount, currency,\n       to_char(due_date, 'YYYY-MM-DD') AS due_date, (CURRENT_DATE - due_date) AS days_overdue,\n       CASE rnk WHEN 1 THEN 'pre_due' WHEN 2 THEN 'due' WHEN 3 THEN 'overdue_7' END AS stage\nFROM s\nWHERE rnk > COALESCE(CASE last_reminder WHEN 'pre_due' THEN 1 WHEN 'due' THEN 2 WHEN 'overdue_7' THEN 3 END, 0)\nORDER BY due_date;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "demoPostgres0001",
+          "name": "Demo Postgres"
+        }
+      }
+    },
+    {
+      "id": "796254ab-f3c8-51cb-9d9f-1941545f7263",
+      "name": "Write reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// n8n Code node (\"Run once for all items\"), after the \"invoices due for a reminder\" query.\n// Writes a polite, stage-appropriate reminder per invoice.\n\nconst esc = (s) => String(s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\n\nconst TEMPLATES = {\n  pre_due: {\n    subject: (r) => `Friendly reminder: invoice ${r.invoice_no} is due on ${r.due_date}`,\n    body: (r, amt) => `This is a friendly reminder that invoice <b>${esc(r.invoice_no)}</b> for <b>${amt}</b> is due on <b>${esc(r.due_date)}</b>. If it's already scheduled, thank you, and please ignore this note.`,\n  },\n  due: {\n    subject: (r) => `Invoice ${r.invoice_no} is now due`,\n    body: (r, amt) => `Invoice <b>${esc(r.invoice_no)}</b> for <b>${amt}</b> was due on <b>${esc(r.due_date)}</b>. Could you let us know when we can expect payment? If you've already paid, thank you, and please reply so we can update our records.`,\n  },\n  overdue_7: {\n    subject: (r) => `Overdue: invoice ${r.invoice_no} (${r.days_overdue} days)`,\n    body: (r, amt) => `Invoice <b>${esc(r.invoice_no)}</b> for <b>${amt}</b> is now <b>${esc(r.days_overdue)} days overdue</b> (due ${esc(r.due_date)}). Please arrange payment at your earliest convenience, or reply if there's an issue with the invoice that we can help resolve.`,\n  },\n};\n\nreturn $input.all().map(({ json: r }) => {\n  const t = TEMPLATES[r.stage];\n  if (!t) throw new Error(`Unknown reminder stage \"${r.stage}\" for ${r.invoice_no}`);\n  const amt = `${r.currency} ${Number(r.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;\n  return { json: {\n    invoice_no: r.invoice_no,\n    stage: r.stage,\n    to: r.client_email,\n    subject: t.subject(r),\n    html: `<div style=\"font-family:Arial,sans-serif;color:#222\">\n<p>Hello ${esc(r.client_name)} team,</p>\n<p>${t.body(r, amt)}</p>\n<p>Thank you,<br>Accounts team</p></div>`,\n  } };\n});\n"
+      }
+    },
+    {
+      "id": "572b02ec-747a-57b6-a595-5d5959f1df37",
+      "name": "Send reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "fromEmail": "Automation Demo <automation@example.com>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "demoSmtpMailpit1",
+          "name": "Demo SMTP (Mailpit)"
+        }
+      }
+    },
+    {
+      "id": "c5230320-595f-573f-9eb5-b71787c28bd1",
+      "name": "Record reminder sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE invoices SET last_reminder = $1, last_reminded_at = now() WHERE invoice_no = $2;",
+        "options": {
+          "queryReplacement": "={{ [$('Write reminder').item.json.stage, $('Write reminder').item.json.invoice_no] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "demoPostgres0001",
+          "name": "Demo Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every day 9:00": {
+      "main": [
+        [
+          {
+            "node": "Find invoices needing a reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Find invoices needing a reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find invoices needing a reminder": {
+      "main": [
+        [
+          {
+            "node": "Write reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write reminder": {
+      "main": [
+        [
+          {
+            "node": "Send reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder": {
+      "main": [
+        [
+          {
+            "node": "Record reminder sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "description": "Daily: finds unpaid invoices 3 days before due, on/after due, and 7+ days overdue; sends one polite reminder per stage; records it so nobody is emailed twice; skips paid invoices."
+  },
+  "tags": []
+}

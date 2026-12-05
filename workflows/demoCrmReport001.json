@@ -1,0 +1,177 @@
+{
+  "id": "demoCrmReport001",
+  "name": "Demo 1: CRM export to weekly sales report email",
+  "active": false,
+  "nodes": [
+    {
+      "id": "b9caa9cd-899b-57a1-b7ff-b3ce956148d2",
+      "name": "Every Monday 8:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "16a68dbe-2e34-5415-8568-cc6abda6c8b8",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ab76870c-7507-5276-a654-a89319a1ed81",
+      "name": "Read CRM export",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/data/crm_deals.csv"
+      }
+    },
+    {
+      "id": "350b872a-6858-5d66-9beb-1dbf9e68ce4a",
+      "name": "Parse CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "operation": "csv",
+        "options": {
+          "headerRow": true
+        }
+      }
+    },
+    {
+      "id": "0f042d96-ffd0-5ed3-ba1f-8e8cf95dbdc5",
+      "name": "Clean data & build report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// n8n Code node (\"Run once for all items\").\n// Input: rows from a CRM CSV export. Output: one item with a cleaned summary + HTML email.\n// Cleans: duplicate deal IDs, inconsistent stage casing, \"2,750\"-style amounts,\n// missing amounts, stray whitespace in owner names. Every fix is reported, never hidden.\n\nconst DAY = 86400000;\n// REPORT_AS_OF is only defined by the unit tests; in n8n the report always runs \"as of today\".\nconst asOfStr = (typeof REPORT_AS_OF !== 'undefined' && REPORT_AS_OF) || new Date().toISOString().slice(0, 10);\nconst asOf = new Date(asOfStr + 'T00:00:00Z');\nconst weekStart = new Date(asOf.getTime() - 7 * DAY);\nconst STAGES = {\n  'closed won': 'Closed Won', 'closed lost': 'Closed Lost', 'proposal': 'Proposal',\n  'negotiation': 'Negotiation', 'qualified': 'Qualified',\n};\nconst OPEN_ORDER = ['Qualified', 'Proposal', 'Negotiation'];\n\nconst esc = (s) => String(s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst money = (n) => '$' + Math.round(n).toLocaleString('en-US');\nconst deals_ = (n) => `${n} deal${n === 1 ? '' : 's'}`;\nconst titleCase = (s) => s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : 'Unassigned';\n\nconst issues = [];\nconst seen = new Set();\nconst deals = [];\n\nfor (const { json: r } of $input.all()) {\n  const id = String(r.deal_id ?? '').trim();\n  if (!id) { issues.push('A row without a deal ID was skipped'); continue; }\n  if (seen.has(id)) { issues.push(`${id}: duplicate row removed`); continue; }\n  seen.add(id);\n\n  const stage = STAGES[String(r.stage ?? '').trim().toLowerCase()];\n  if (!stage) { issues.push(`${id}: unknown stage \"${r.stage}\", skipped`); continue; }\n\n  const raw = String(r.amount ?? '').replace(/[,\\s]/g, '');\n  let amount = raw === '' ? NaN : Number(raw);\n  if (!Number.isFinite(amount)) { issues.push(`${id}: amount missing, counted as $0`); amount = 0; }\n\n  const close = String(r.close_date ?? '').trim();\n  deals.push({\n    id, stage, amount,\n    owner: titleCase(String(r.owner ?? '').trim()),\n    company: String(r.company ?? '').trim(),\n    close: close ? new Date(close + 'T00:00:00Z') : null,\n  });\n}\n\nconst inWeek = (d) => d.close && d.close > weekStart && d.close <= asOf;\nconst won = deals.filter((d) => d.stage === 'Closed Won' && inWeek(d));\nconst lost = deals.filter((d) => d.stage === 'Closed Lost' && inWeek(d));\nconst open = deals.filter((d) => !d.stage.startsWith('Closed'));\nconst sum = (arr) => arr.reduce((a, d) => a + d.amount, 0);\n\nconst byOwner = {};\nfor (const d of won) byOwner[d.owner] = (byOwner[d.owner] || 0) + d.amount;\nconst owners = Object.entries(byOwner).sort((a, b) => b[1] - a[1]);\n\nconst pipeline = OPEN_ORDER.map((s) => {\n  const ds = open.filter((d) => d.stage === s);\n  return { stage: s, count: ds.length, value: sum(ds) };\n}).filter((p) => p.count > 0);\n\nconst decided = won.length + lost.length;\nconst summary = {\n  as_of: asOfStr,\n  won_count: won.length, won_value: sum(won),\n  lost_count: lost.length,\n  win_rate_pct: decided ? Math.round((won.length / decided) * 100) : null,\n  open_count: open.length, open_value: sum(open),\n  top_owner: owners.length ? owners[0][0] : null,\n  data_issues: issues.length,\n};\n\nconst row = (cells) => '<tr>' + cells.map((c) => `<td style=\"padding:6px 12px;border-bottom:1px solid #eee\">${c}</td>`).join('') + '</tr>';\nconst html = `\n<div style=\"font-family:Arial,sans-serif;color:#222;max-width:640px\">\n  <h2 style=\"margin-bottom:4px\">Weekly sales report</h2>\n  <div style=\"color:#666\">7 days ending ${esc(asOfStr)}</div>\n  <table style=\"margin:16px 0;border-collapse:collapse\">\n    ${row(['<b>Won</b>', deals_(won.length), `<b>${money(summary.won_value)}</b>`])}\n    ${row(['<b>Lost</b>', deals_(lost.length), ''])}\n    ${row(['<b>Win rate</b>', summary.win_rate_pct === null ? 'n/a' : summary.win_rate_pct + '%', ''])}\n    ${row(['<b>Open pipeline</b>', deals_(open.length), money(summary.open_value)])}\n  </table>\n  <h3>Won this week</h3>\n  <table style=\"border-collapse:collapse\">${won.map((d) => row([esc(d.company), esc(d.owner), money(d.amount)])).join('') || row(['None'])}</table>\n  <h3>Revenue by owner</h3>\n  <table style=\"border-collapse:collapse\">${owners.map(([o, v]) => row([esc(o), money(v)])).join('') || row(['None'])}</table>\n  <h3>Open pipeline by stage</h3>\n  <table style=\"border-collapse:collapse\">${pipeline.map((p) => row([p.stage, deals_(p.count), money(p.value)])).join('')}</table>\n  <h3>Data quality (${issues.length})</h3>\n  <ul>${issues.map((i) => `<li>${esc(i)}</li>`).join('') || '<li>No issues found</li>'}</ul>\n</div>`;\n\nreturn [{ json: {\n  subject: `Weekly sales report: ${money(summary.won_value)} won (${deals_(won.length)}), week ending ${asOfStr}`,\n  html, summary, issues,\n} }];\n"
+      }
+    },
+    {
+      "id": "729358fc-109b-5664-86f8-b216ce057ba3",
+      "name": "Email sales heads",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "fromEmail": "Automation Demo <automation@example.com>",
+        "toEmail": "sales-heads@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "demoSmtpMailpit1",
+          "name": "Demo SMTP (Mailpit)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every Monday 8:00": {
+      "main": [
+        [
+          {
+            "node": "Read CRM export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Read CRM export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CRM export": {
+      "main": [
+        [
+          {
+            "node": "Parse CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CSV": {
+      "main": [
+        [
+          {
+            "node": "Clean data & build report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean data & build report": {
+      "main": [
+        [
+          {
+            "node": "Email sales heads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "description": "Reads a CRM CSV export, cleans it (duplicates, amounts, casing), computes weekly won/lost/win rate/pipeline, and emails an HTML report every Monday."
+  },
+  "tags": []
+}

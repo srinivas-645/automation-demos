@@ -1,0 +1,341 @@
+{
+  "id": "demoLeadTriage01",
+  "name": "Demo 2: Website lead form to AI triage, database and hot-lead alert",
+  "active": false,
+  "nodes": [
+    {
+      "id": "e6958b17-6ad8-5335-8fe6-2c06060ae20d",
+      "name": "Lead form webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "69bd5810-c745-5a62-a446-6778fb04266c"
+    },
+    {
+      "id": "88866a7c-0c7e-51e6-83c8-ba7c657779ea",
+      "name": "Validate lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// n8n Code node (\"Run once for all items\"), directly after the Webhook.\n// Validates and normalises a website lead-form submission before any AI call.\n// \"website\" is a hidden honeypot field: humans leave it empty, bots fill it.\n\nconst EMAIL = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst clean = (v, max) => String(v ?? '').trim().slice(0, max);\n\nreturn $input.all().map(({ json }) => {\n  const b = (json && json.body) || {};\n  const lead = {\n    name: clean(b.name, 100),\n    email: clean(b.email, 200).toLowerCase(),\n    company: clean(b.company, 150),\n    message: clean(b.message, 4000),\n  };\n  const errors = [];\n  if (!lead.name) errors.push('name is required');\n  if (!EMAIL.test(lead.email)) errors.push('a valid email is required');\n  if (lead.message.length < 10) errors.push('message must be at least 10 characters');\n  return { json: { valid: errors.length === 0, errors, honeypot: clean(b.website, 200) !== '', lead } };\n});\n"
+      }
+    },
+    {
+      "id": "f53c42a9-1d37-5961-b47f-1611edcff71f",
+      "name": "Is valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e359099f-45b3-490e-8925-1991524a77b5",
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "914460dc-cabc-58dd-84b9-3dd0772b30ef",
+      "name": "Classify with AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LLM_BASE_URL }}/chat/completions",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LLM_API_KEY || 'none' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, temperature: 0, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: \"You triage inbound sales leads for a small automation agency. Reply with JSON only: {\\\"category\\\":\\\"hot|warm|cold|spam\\\",\\\"reason\\\":\\\"<one sentence>\\\",\\\"draft_reply\\\":\\\"<2-3 sentences; empty for spam>\\\"}. hot = clear need plus budget or timeline; warm = relevant need, no timeline; cold = early research or no budget; spam = unsolicited sales pitch.\" }, { role: 'user', content: 'Name: ' + $json.lead.name + '\\nCompany: ' + $json.lead.company + '\\nMessage: ' + $json.lead.message } ] }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "575c8775-59a8-5c2a-a231-7978399cc41a",
+      "name": "Check AI result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// n8n Code node (\"Run once for all items\"), after the LLM HTTP Request.\n// Never trusts the model blindly: unknown categories or unparseable output fall back\n// to \"warm\" and are flagged for a human, so no lead is ever lost.\n\nconst ALLOWED = new Set(['hot', 'warm', 'cold', 'spam']);\n// Form text is untrusted: escape it before it goes into the sales alert email.\nconst esc = (x) => String(x).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\n\nreturn $input.all().map((item, i) => {\n  const v = $('Validate lead').itemMatching(i).json;\n  let ai = null;\n  try {\n    ai = JSON.parse(item.json.choices[0].message.content);\n  } catch (e) {\n    ai = null;\n  }\n  const cat = ai && String(ai.category || '').toLowerCase();\n  let category = ALLOWED.has(cat) ? cat : 'warm';\n  let reason = ALLOWED.has(cat) && ai.reason ? String(ai.reason).slice(0, 500)\n    : 'AI response was unreadable, so this lead is flagged for manual review';\n  let draft_reply = ai && typeof ai.draft_reply === 'string' ? ai.draft_reply.slice(0, 2000) : '';\n  if (v.honeypot) {\n    category = 'spam';\n    reason = 'Hidden form field was filled (bot submission)';\n    draft_reply = '';\n  }\n  const l = v.lead;\n  const alert_subject = `Hot lead: ${l.name} (${l.company || 'no company'})`.replace(/[\\r\\n]+/g, ' ');\n  const alert_html = `<div style=\"font-family:Arial,sans-serif;color:#222;max-width:640px\">\n<h2 style=\"color:#c0392b;margin:0 0 12px\">Hot lead</h2>\n<p><b>${esc(l.name)}</b> &lt;${esc(l.email)}&gt;${l.company ? ' · ' + esc(l.company) : ''}</p>\n<p><b>Why hot:</b> ${esc(reason)}</p>\n<p><b>Message:</b><br>${esc(l.message).replace(/\\n/g, '<br>')}</p>\n<p style=\"background:#f6f6f6;padding:10px;border-left:3px solid #2e86de\"><b>Suggested reply (review before sending):</b><br>${esc(draft_reply)}</p></div>`;\n  return { json: { ...l, category, reason, draft_reply, alert_subject, alert_html } };\n});\n"
+      }
+    },
+    {
+      "id": "11e49e92-2f70-5c48-a3e6-c159b6f2cf82",
+      "name": "Log lead to database",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO leads (name, email, company, message, category, reason, draft_reply) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, category;",
+        "options": {
+          "queryReplacement": "={{ [$json.name, $json.email, $json.company, $json.message, $json.category, $json.reason, $json.draft_reply] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "demoPostgres0001",
+          "name": "Demo Postgres"
+        }
+      }
+    },
+    {
+      "id": "b8c8710a-74b1-5c25-a68c-d4fbdc4b77bd",
+      "name": "Reply 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'received', id: $json.id, category: $json.category }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "111ee29c-4ec8-500e-b628-d390ca23723e",
+      "name": "Is hot?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "38798f7f-0ccd-476b-8cc7-e6a385117b50",
+              "leftValue": "={{ $('Check AI result').item.json.category }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "hot"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6218dbe1-8573-5980-8d86-21a69e184e44",
+      "name": "Alert sales: hot lead",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        -60
+      ],
+      "parameters": {
+        "fromEmail": "Automation Demo <automation@example.com>",
+        "toEmail": "sales@example.com",
+        "subject": "={{ $('Check AI result').item.json.alert_subject }}",
+        "emailFormat": "html",
+        "html": "={{ $('Check AI result').item.json.alert_html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "demoSmtpMailpit1",
+          "name": "Demo SMTP (Mailpit)"
+        }
+      }
+    },
+    {
+      "id": "12d8c257-2ba8-5821-9169-2f714dbd0ee5",
+      "name": "Reply 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        220
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'invalid', errors: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Lead form webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate lead": {
+      "main": [
+        [
+          {
+            "node": "Is valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is valid?": {
+      "main": [
+        [
+          {
+            "node": "Classify with AI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify with AI": {
+      "main": [
+        [
+          {
+            "node": "Check AI result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check AI result": {
+      "main": [
+        [
+          {
+            "node": "Log lead to database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log lead to database": {
+      "main": [
+        [
+          {
+            "node": "Reply 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply 200": {
+      "main": [
+        [
+          {
+            "node": "Is hot?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is hot?": {
+      "main": [
+        [
+          {
+            "node": "Alert sales: hot lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "description": "Validates form leads, classifies them with an LLM (hot/warm/cold/spam), drafts a reply, logs every lead, and alerts sales instantly about hot ones. Bad AI output falls back safely."
+  },
+  "tags": []
+}
