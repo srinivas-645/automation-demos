@@ -36,10 +36,18 @@ function showMail(frameId, html) {
 function log(id, lines) { $id(id).textContent = lines.join('\n'); }
 
 // ---- Tabs ----
-document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => {
+function openTab(name) {
+  const b = document.querySelector(`nav.tabs button[data-tab="${name}"]`);
+  if (!b) return;
   document.querySelectorAll('nav.tabs button').forEach((x) => x.classList.toggle('on', x === b));
-  document.querySelectorAll('section.demo').forEach((s) => s.classList.toggle('on', s.id === b.dataset.tab));
+  document.querySelectorAll('section.demo').forEach((s) => s.classList.toggle('on', s.id === name));
+}
+document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => {
+  openTab(b.dataset.tab);
+  history.replaceState(null, '', '#' + b.dataset.tab);
 }));
+// Deep links: .../#crm, .../#lead, .../#inv open that demo directly.
+openTab((location.hash || '#crm').slice(1));
 
 // ==================== DEMO 1: CRM report ====================
 const CRM_ROWS = [ // same as make_sample_data.py: offsets in days relative to today
